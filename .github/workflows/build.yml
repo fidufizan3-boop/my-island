@@ -179,6 +179,13 @@ jobs:
                   redraw();
               }
 
+              final android.content.BroadcastReceiver lockRcv = new android.content.BroadcastReceiver() {
+                  @Override public void onReceive(android.content.Context c, android.content.Intent i) {
+                      redraw();
+                      new Handler(Looper.getMainLooper()).postDelayed(() -> redraw(), 600);
+                  }
+              };
+
               void redraw() { if (island != null) island.invalidate(); }
 
               int px(int dp) { return Math.round(dp * getResources().getDisplayMetrics().density); }
@@ -223,8 +230,23 @@ jobs:
                           p.setColor(Color.BLACK);
                           c.drawRoundRect(0, 0, w, h, h / 2, h / 2, p);
                           if (!openCameras.isEmpty()) {
-                              p.setColor(Color.GREEN);
-                              c.drawCircle(w - h / 2, h / 2, px(4), p);
+                              p.setColor(0xFF30D158);
+                              boolean locked = ((android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE))
+                                  .isKeyguardLocked();
+                              c.drawCircle(w - h / 2 - (locked ? px(18) : 0), h / 2, px(4), p);
+                          }
+                          if (((android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE))
+                                  .isKeyguardLocked()) {
+                              float d = getResources().getDisplayMetrics().density;
+                              float x = w - h / 2, y = h / 2;
+                              p.setColor(Color.WHITE);
+                              c.drawRoundRect(x - 5 * d, y - d, x + 5 * d, y + 7 * d, 2 * d, 2 * d, p);
+                              p.setStyle(Paint.Style.STROKE);
+                              p.setStrokeWidth(1.6f * d);
+                              c.drawArc(x - 3 * d, y - 7 * d, x + 3 * d, y - d, 180, 180, false, p);
+                              c.drawLine(x - 3 * d, y - 4 * d, x - 3 * d, y - d, p);
+                              c.drawLine(x + 3 * d, y - 4 * d, x + 3 * d, y - d, p);
+                              p.setStyle(Paint.Style.FILL);
                           }
                           if (mic || rec) {
                               p.setColor(rec ? Color.RED : 0xFFFF9500);
@@ -254,6 +276,11 @@ jobs:
                   cameras.registerTorchCallback(torchCb, main);
                   audio.registerAudioRecordingCallback(micCb, main);
                   update(audio.getActiveRecordingConfigurations());
+                  android.content.IntentFilter f = new android.content.IntentFilter();
+                  f.addAction(android.content.Intent.ACTION_SCREEN_ON);
+                  f.addAction(android.content.Intent.ACTION_SCREEN_OFF);
+                  f.addAction(android.content.Intent.ACTION_USER_PRESENT);
+                  registerReceiver(lockRcv, f);
               }
 
               @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
@@ -265,6 +292,7 @@ jobs:
                       cameras.unregisterAvailabilityCallback(camCb);
                       cameras.unregisterTorchCallback(torchCb);
                       audio.unregisterAudioRecordingCallback(micCb);
+                      unregisterReceiver(lockRcv);
                       wm.removeView(island);
                       island = null;
                   }
