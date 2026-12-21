@@ -145,7 +145,7 @@ jobs:
               View island;
               WindowManager.LayoutParams lp;
               String flashId;
-              boolean torch, mic;
+              boolean torch, mic, rec;
               final Set<String> openCameras = new HashSet<>();
               SharedPreferences.OnSharedPreferenceChangeListener onPrefs;
 
@@ -160,10 +160,24 @@ jobs:
               };
               final AudioManager.AudioRecordingCallback micCb = new AudioManager.AudioRecordingCallback() {
                   @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> c) {
-                      mic = !c.isEmpty();
-                      redraw();
+                      update(c);
                   }
               };
+
+              void update(List<AudioRecordingConfiguration> list) {
+                  mic = false;
+                  rec = false;
+                  for (AudioRecordingConfiguration c : list) {
+                      int src = c.getClientAudioSource();
+                      if (src == android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION
+                              || src == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+                          mic = true;
+                      } else {
+                          rec = true;
+                      }
+                  }
+                  redraw();
+              }
 
               void redraw() { if (island != null) island.invalidate(); }
 
@@ -210,11 +224,11 @@ jobs:
                           c.drawRoundRect(0, 0, w, h, h / 2, h / 2, p);
                           if (!openCameras.isEmpty()) {
                               p.setColor(Color.GREEN);
-                              c.drawCircle(w - h / 2, h / 2, h / 6, p);
+                              c.drawCircle(w - h / 2, h / 2, px(4), p);
                           }
-                          if (mic) {
-                              p.setColor(0xFFFF9500);
-                              c.drawCircle(h / 2, h / 2, h / 6, p);
+                          if (mic || rec) {
+                              p.setColor(rec ? Color.RED : 0xFFFF9500);
+                              c.drawCircle(h / 2, h / 2, px(4), p);
                           }
                       }
                   };
@@ -239,7 +253,7 @@ jobs:
                   cameras.registerAvailabilityCallback(camCb, main);
                   cameras.registerTorchCallback(torchCb, main);
                   audio.registerAudioRecordingCallback(micCb, main);
-                  mic = !audio.getActiveRecordingConfigurations().isEmpty();
+                  update(audio.getActiveRecordingConfigurations());
               }
 
               @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
