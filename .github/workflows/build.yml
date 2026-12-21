@@ -1,0 +1,265 @@
+name: Build My Island
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Write source
+        run: |
+          mkdir -p app/src/main/java/com/my/island app/src/main/res/xml
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.my.island'
+              compileSdk 35
+              defaultConfig {
+                  applicationId 'com.my.island'
+                  minSdk 30
+                  targetSdk 35
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/res/xml/service.xml <<'EOF'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeWindowStateChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:canRetrieveWindowContent="false" />
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="My Island"
+                  android:theme="@android:style/Theme.DeviceDefault">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".IslandService" android:exported="true"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data android:name="android.accessibilityservice"
+                          android:resource="@xml/service" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/my/island/MainActivity.java <<'EOF'
+          package com.my.island;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              LinearLayout box;
+              SharedPreferences prefs;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  prefs = getSharedPreferences("island", MODE_PRIVATE);
+                  box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(48, 200, 48, 48);
+                  Button open = new Button(this);
+                  open.setText("Turn on My Island (Accessibility)");
+                  open.setOnClickListener(v ->
+                      startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+                  box.addView(open);
+                  slider("Width", "w", 110, 300);
+                  slider("Height", "h", 34, 60);
+                  slider("Top position", "y", 6, 60);
+                  setContentView(box);
+              }
+
+              void slider(String name, String key, int def, int max) {
+                  TextView t = new TextView(this);
+                  t.setText(name);
+                  t.setPadding(0, 40, 0, 0);
+                  SeekBar s = new SeekBar(this);
+                  s.setMax(max);
+                  s.setProgress(prefs.getInt(key, def));
+                  s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                      public void onProgressChanged(SeekBar bar, int p, boolean user) {
+                          prefs.edit().putInt(key, p).apply();
+                      }
+                      public void onStartTrackingTouch(SeekBar bar) {}
+                      public void onStopTrackingTouch(SeekBar bar) {}
+                  });
+                  box.addView(t);
+                  box.addView(s);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/my/island/IslandService.java <<'EOF'
+          package com.my.island;
+
+          import android.accessibilityservice.AccessibilityService;
+          import android.content.SharedPreferences;
+          import android.graphics.*;
+          import android.hardware.camera2.*;
+          import android.media.AudioManager;
+          import android.media.AudioRecordingConfiguration;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.*;
+          import android.view.accessibility.AccessibilityEvent;
+          import java.util.*;
+
+          public class IslandService extends AccessibilityService {
+              WindowManager wm;
+              CameraManager cameras;
+              AudioManager audio;
+              SharedPreferences prefs;
+              View island;
+              WindowManager.LayoutParams lp;
+              String flashId;
+              boolean torch, mic;
+              final Set<String> openCameras = new HashSet<>();
+              SharedPreferences.OnSharedPreferenceChangeListener onPrefs;
+
+              final CameraManager.AvailabilityCallback camCb = new CameraManager.AvailabilityCallback() {
+                  @Override public void onCameraUnavailable(String id) { openCameras.add(id); redraw(); }
+                  @Override public void onCameraAvailable(String id) { openCameras.remove(id); redraw(); }
+              };
+              final CameraManager.TorchCallback torchCb = new CameraManager.TorchCallback() {
+                  @Override public void onTorchModeChanged(String id, boolean on) {
+                      if (id.equals(flashId)) torch = on;
+                  }
+              };
+              final AudioManager.AudioRecordingCallback micCb = new AudioManager.AudioRecordingCallback() {
+                  @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> c) {
+                      mic = !c.isEmpty();
+                      redraw();
+                  }
+              };
+
+              void redraw() { if (island != null) island.invalidate(); }
+
+              int px(int dp) { return Math.round(dp * getResources().getDisplayMetrics().density); }
+
+              void size() {
+                  lp.width = px(Math.max(40, prefs.getInt("w", 110)));
+                  lp.height = px(Math.max(20, prefs.getInt("h", 34)));
+                  lp.y = px(prefs.getInt("y", 6));
+              }
+
+              @Override protected void onServiceConnected() {
+                  wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+                  cameras = (CameraManager) getSystemService(CAMERA_SERVICE);
+                  audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+                  prefs = getSharedPreferences("island", MODE_PRIVATE);
+                  try {
+                      for (String id : cameras.getCameraIdList()) {
+                          CameraCharacteristics c = cameras.getCameraCharacteristics(id);
+                          Integer facing = c.get(CameraCharacteristics.LENS_FACING);
+                          if (Boolean.TRUE.equals(c.get(CameraCharacteristics.FLASH_INFO_AVAILABLE))
+                                  && facing != null && facing == CameraCharacteristics.LENS_FACING_BACK) {
+                              flashId = id;
+                              break;
+                          }
+                      }
+                  } catch (CameraAccessException ignored) {}
+
+                  GestureDetector taps = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+                      @Override public boolean onDown(MotionEvent e) { return true; }
+                      @Override public boolean onDoubleTap(MotionEvent e) {
+                          try {
+                              if (flashId != null) cameras.setTorchMode(flashId, !torch);
+                          } catch (Exception ignored) {}
+                          return true;
+                      }
+                  });
+
+                  island = new View(this) {
+                      final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                      @Override protected void onDraw(Canvas c) {
+                          float w = getWidth(), h = getHeight();
+                          p.setColor(Color.BLACK);
+                          c.drawRoundRect(0, 0, w, h, h / 2, h / 2, p);
+                          if (!openCameras.isEmpty()) {
+                              p.setColor(Color.GREEN);
+                              c.drawCircle(w - h / 2, h / 2, h / 6, p);
+                          }
+                          if (mic) {
+                              p.setColor(0xFFFF9500);
+                              c.drawCircle(h / 2, h / 2, h / 6, p);
+                          }
+                      }
+                  };
+                  island.setOnTouchListener((v, e) -> taps.onTouchEvent(e));
+
+                  lp = new WindowManager.LayoutParams(0, 0,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                          | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT);
+                  lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                  lp.layoutInDisplayCutoutMode =
+                      WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                  lp.setFitInsetsTypes(0);
+                  size();
+                  wm.addView(island, lp);
+
+                  onPrefs = (s, k) -> { size(); wm.updateViewLayout(island, lp); };
+                  prefs.registerOnSharedPreferenceChangeListener(onPrefs);
+                  Handler main = new Handler(Looper.getMainLooper());
+                  cameras.registerAvailabilityCallback(camCb, main);
+                  cameras.registerTorchCallback(torchCb, main);
+                  audio.registerAudioRecordingCallback(micCb, main);
+                  mic = !audio.getActiveRecordingConfigurations().isEmpty();
+              }
+
+              @Override public void onAccessibilityEvent(AccessibilityEvent e) {}
+              @Override public void onInterrupt() {}
+
+              @Override public void onDestroy() {
+                  if (island != null) {
+                      prefs.unregisterOnSharedPreferenceChangeListener(onPrefs);
+                      cameras.unregisterAvailabilityCallback(camCb);
+                      cameras.unregisterTorchCallback(torchCb);
+                      audio.unregisterAudioRecordingCallback(micCb);
+                      wm.removeView(island);
+                      island = null;
+                  }
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyIsland
+          path: app/build/outputs/apk/debug/app-debug.apk
