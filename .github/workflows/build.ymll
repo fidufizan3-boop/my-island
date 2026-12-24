@@ -1,4 +1,4 @@
-name: Build My Island
+name: Build Island v7
 on:
   push:
   workflow_dispatch:
@@ -36,8 +36,8 @@ jobs:
                   applicationId 'com.my.island'
                   minSdk 30
                   targetSdk 35
-                  versionCode 6
-                  versionName '6.0'
+                  versionCode 7
+                  versionName '7.0'
               }
           }
           EOF
@@ -281,6 +281,7 @@ jobs:
           import android.view.Display;
           import android.view.GestureDetector;
           import android.view.Gravity;
+          import android.view.HapticFeedbackConstants;
           import android.view.MotionEvent;
           import android.view.Surface;
           import android.view.View;
@@ -307,7 +308,7 @@ jobs:
               int rot = 0;
               int battery = 0;
               float curW, curH, targetW, targetH;
-              long callStart, recStart, chargeStart, chargeUntil, expandedAt, lastPlayAt;
+              long callStart, recStart, chargeStart, chargeUntil, expandedAt, lastPlayAt, bigUntil;
               MediaController mc, lastMc;
               String title = "", artist = "";
               Bitmap art;
@@ -537,6 +538,10 @@ jobs:
                   } else {
                       int extra = call ? 80 : (charging ? 70 : (rec ? 60 : (locked ? (music ? 90 : 50) : (music ? 40 : 0))));
                       tw = baseW() + px(extra);
+                      if (nowE < bigUntil) {
+                          tw += px(50);
+                          th = baseH() * 1.4f;
+                      }
                   }
                   if (tw != targetW || th != targetH) {
                       targetW = tw;
@@ -812,6 +817,18 @@ jobs:
                   final float dd = getResources().getDisplayMetrics().density;
                   GestureDetector taps = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
                       @Override public boolean onDown(MotionEvent e) { return true; }
+                      @Override public void onLongPress(MotionEvent e) {
+                          if (sideways() || expanded) return;
+                          long t = SystemClock.elapsedRealtime();
+                          if (mc != null) {
+                              expanded = true;
+                              expandedAt = t;
+                          } else {
+                              bigUntil = t + 4000;
+                          }
+                          try { island.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } catch (Exception ignored) {}
+                          refresh();
+                      }
                       @Override public boolean onDoubleTap(MotionEvent e) {
                           if (expanded) return true;
                           if (mc != null) {
